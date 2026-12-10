@@ -1,0 +1,6 @@
+/*
+ * El aspecto es el del plugin Navegador, de quien es lo que aquí se enseña: su hoja entera, y sus piezas entre lo que
+ * Tailwind mira para saber qué clases hacen falta.
+ */
+@import '../../botzcore-vendebot-navegador-plugin/src/navegador.css';
+@source '../../botzcore-vendebot-navegador-plugin/src';
