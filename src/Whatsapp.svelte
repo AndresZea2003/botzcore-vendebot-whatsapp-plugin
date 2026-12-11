@@ -1,3 +1,10 @@
+<script module lang="ts">
+	/** Cómo está WhatsApp Web, como lo dice el programa (`wa.state`). */
+	type Linked = 'loading' | 'qr' | 'ready' | 'away';
+	/** Lo último que se supo, mientras Vendebot siga abierto: quien vuelve a la página lo ve así desde el principio, y no «abriendo». */
+	let known: Linked = 'loading';
+</script>
+
 <script lang="ts">
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import Send from '@lucide/svelte/icons/send';
@@ -10,9 +17,10 @@
 	// aquí como el del plugin Navegador (es su pieza). Arriba, cómo está la cuenta: sin vincular, mientras enseña su
 	// código; dentro, una vez escaneado. La sesión queda en ese equipo, en la carpeta de este plugin.
 
-	/** Cómo está WhatsApp Web, como lo dice el programa (`wa.state`). */
-	type Linked = 'loading' | 'qr' | 'ready' | 'away';
-	let linked = $state<Linked>('loading');
+	let linked = $state<Linked>(known);
+	$effect(() => {
+		known = linked;
+	});
 
 	// Se le pregunta mientras su página está a la vista: seguido mientras no está dentro, y de tarde en tarde después.
 	$effect(() => {
