@@ -35,7 +35,14 @@
 		qr: { label: 'Sin vincular', more: 'En tu teléfono: WhatsApp → Dispositivos vinculados → Vincular un dispositivo, y escanea el código de abajo.' },
 		ready: { label: 'Vinculado', more: 'Tu cuenta está dentro. La sesión queda guardada en este equipo.' }
 	};
-	const now = $derived(browsing.standing === 'open' ? says[linked] : says.loading);
+	/** Lo que no deja abrirlo, si algo: sin equipo que conteste, sin navegador en él, o lo que falló, como él lo dice. */
+	const stuck = $derived.by(() => {
+		if (browsing.standing === 'machineless') return { label: 'Sin equipo', more: 'Ningún equipo tuyo contesta ahora. WhatsApp Web corre en un equipo con el motor de botzcore encendido.' };
+		if (browsing.standing === 'browserless') return { label: 'Falta Chrome', more: `Instala Chrome o Edge en ${browsing.machine ?? 'tu equipo'} y WhatsApp Web se abre solo.` };
+		if (browsing.standing === 'wrong') return { label: 'No se abrió', more: `${browsing.trouble} Se vuelve a intentar solo.` };
+		return undefined;
+	});
+	const now = $derived(stuck ?? (browsing.standing === 'open' ? says[linked] : says.loading));
 
 	// Lo que su persona retoca de cada respuesta antes de aprobarla, por cuál es.
 	let edited = $state<Record<string, string>>({});
@@ -76,7 +83,7 @@
 
 <div class="whatsapp">
 	<div class="strip">
-		<span class="state" data-on={browsing.standing === 'open' && linked === 'ready'} data-wait={browsing.standing !== 'open' || linked === 'loading' || linked === 'away'}>
+		<span class="state" data-on={browsing.standing === 'open' && linked === 'ready'} data-wait={!stuck && (browsing.standing !== 'open' || linked === 'loading' || linked === 'away')}>
 			<span class="dot" aria-hidden="true"></span>{now.label}
 		</span>
 		<p class="more" role="status">{now.more}</p>

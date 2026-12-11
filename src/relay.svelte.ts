@@ -1,4 +1,4 @@
-import { isBusiness, machineOf, reached } from '../../botzcore-vendebot-navegador-plugin/src/browsing.svelte.ts';
+import { isBusiness, machineOf, reached, within } from '../../botzcore-vendebot-navegador-plugin/src/browsing.svelte.ts';
 import type { Bot, PluginKit } from './kit.ts';
 import { parted, shaped } from './parts.ts';
 
@@ -148,7 +148,10 @@ class Relay {
 			if (!isBusiness(kept)) throw new Error('Abre primero la página de WhatsApp y vincula tu cuenta.');
 			this.#profile = kept;
 		}
-		const answered = ((await reached(kit, machine.id, { ...said, profile: this.#profile })) ?? {}) as { wrong?: string };
+		// El motor le da tres minutos a cada cosa y contesta él si no se pudo: esto es solo para la línea que se cae a
+		// media pregunta y no contesta nunca, que dejaba de atender hasta recargar la página. Más que el motor, a propósito:
+		// lo que él aún puede estar mandando no se da por perdido antes.
+		const answered = ((await within(reached(kit, machine.id, { ...said, profile: this.#profile }), 200_000)) ?? {}) as { wrong?: string };
 		if (answered.wrong) throw new Error(answered.wrong);
 		return answered;
 	}

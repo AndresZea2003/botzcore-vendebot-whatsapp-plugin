@@ -2,6 +2,6 @@
 	"id": "whatsapp",
 	"name": "WhatsApp",
 	"description": "Tu WhatsApp dentro de Vendebot: WhatsApp Web en un navegador de tu equipo, con tu cuenta vinculada.",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"apps": ["vendebot"]
 }
