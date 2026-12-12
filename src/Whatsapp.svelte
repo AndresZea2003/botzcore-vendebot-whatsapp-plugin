@@ -162,159 +162,165 @@
 		<p class="notice" role="status">{note}</p>
 	{/if}
 
-	<div class="pane replies" id={`${uid}-replies`} role="tabpanel" aria-labelledby={`${uid}-tab-replies`} tabindex="0" hidden={view !== 'replies'}>
-		<div class="queue-heading">
-			<h3>Por aprobar</h3>
-			{#if botAvailable}
-				<button class="btn btn-ghost test-button" type="button" aria-expanded={testing} aria-controls={`${uid}-test-bot`} onclick={() => (testing = !testing)}>
-					Probar el bot <ChevronDown size={16} aria-hidden="true" />
-				</button>
+	<div class="workspace" class:web-only={view === 'web'}>
+		<div class="pane" id={`${uid}-replies`} role="tabpanel" aria-labelledby={`${uid}-tab-replies`} tabindex="0" hidden={view !== 'replies'}>
+			<div class="queue-heading">
+				<h3>Por aprobar</h3>
+				{#if botAvailable}
+					<button class="btn btn-ghost test-button" type="button" aria-expanded={testing} aria-controls={`${uid}-test-bot`} onclick={() => (testing = !testing)}>
+						Probar el bot <ChevronDown size={16} aria-hidden="true" />
+					</button>
+				{/if}
+			</div>
+			{#if !relay.loaded}
+				<p class="empty" role="status">Cargando respuestas…</p>
+			{:else}
+				{#if botAvailable}
+					<div class="test" id={`${uid}-test-bot`} hidden={!testing}>
+						<form class="form-row" onsubmit={tryBot}>
+							<input class="field" type="text" aria-label="Mensaje de prueba" placeholder="Escribe como si fueras un cliente" bind:value={sample} />
+							<button class="btn" type="submit" disabled={relay.busy || !sample.trim()}>{relay.busy ? 'Probando…' : 'Probar'}</button>
+						</form>
+						<p class="muted">La respuesta aparece aquí y no se envía por WhatsApp.</p>
+					</div>
+				{/if}
+				{#if relay.drafts.length}
+					<ul class="drafts">
+						{#each [...samples, ...drafts] as draft (draft.id)}
+							{@const example = draft.chat === 'Prueba'}
+							<li class="draft">
+								<h4>{example ? 'Resultado de prueba' : draft.chat}</h4>
+								{#if draft.asked}<p class="asked">{draft.asked}</p>{/if}
+								<textarea class="field reply" rows="3" aria-label="Respuesta para {draft.chat}" value={textOf(draft)} oninput={(event) => (edited[draft.id] = event.currentTarget.value)}></textarea>
+								<div class="actions">
+									<button class="btn btn-ghost" type="button" disabled={sending === draft.id} onclick={() => discard(draft)}>Descartar</button>
+									<button class="btn btn-primary" type="button" disabled={!!sending || !textOf(draft).trim()} onclick={() => approve(draft)}>
+										{#if !example}<Send size={15} aria-hidden="true" />{/if}
+										{example ? 'Listo' : sending === draft.id ? 'Enviando…' : 'Enviar'}
+									</button>
+								</div>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<div class="empty">
+						<p>No hay respuestas pendientes.</p>
+						{#if !botAvailable}
+							<button class="btn btn-ghost" type="button" onclick={() => show('settings', true)}>Elegir bot <ArrowRight size={16} aria-hidden="true" /></button>
+						{/if}
+					</div>
+				{/if}
 			{/if}
 		</div>
-		{#if !relay.loaded}
-			<p class="empty" role="status">Cargando respuestas…</p>
-		{:else}
-			{#if botAvailable}
-				<div class="test" id={`${uid}-test-bot`} hidden={!testing}>
-					<form class="form-row" onsubmit={tryBot}>
-						<input class="field" type="text" aria-label="Mensaje de prueba" placeholder="Escribe como si fueras un cliente" bind:value={sample} />
-						<button class="btn" type="submit" disabled={relay.busy || !sample.trim()}>{relay.busy ? 'Probando…' : 'Probar'}</button>
-					</form>
-					<p class="muted">La respuesta aparece aquí y no se envía por WhatsApp.</p>
-				</div>
-			{/if}
-			{#if relay.drafts.length}
-				<ul class="drafts">
-					{#each [...samples, ...drafts] as draft (draft.id)}
-						{@const example = draft.chat === 'Prueba'}
-						<li class="draft">
-							<h4>{example ? 'Resultado de prueba' : draft.chat}</h4>
-							{#if draft.asked}<p class="asked">{draft.asked}</p>{/if}
-							<textarea class="field reply" rows="3" aria-label="Respuesta para {draft.chat}" value={textOf(draft)} oninput={(event) => (edited[draft.id] = event.currentTarget.value)}></textarea>
-							<div class="actions">
-								<button class="btn btn-ghost" type="button" disabled={sending === draft.id} onclick={() => discard(draft)}>Descartar</button>
-								<button class="btn btn-primary" type="button" disabled={!!sending || !textOf(draft).trim()} onclick={() => approve(draft)}>
-									{#if !example}<Send size={15} aria-hidden="true" />{/if}
-									{example ? 'Listo' : sending === draft.id ? 'Enviando…' : 'Enviar'}
-								</button>
-							</div>
-						</li>
-					{/each}
-				</ul>
+
+		<div class="pane settings-pane" id={`${uid}-settings`} role="tabpanel" aria-labelledby={`${uid}-tab-settings`} tabindex="0" hidden={view !== 'settings'}>
+			{#if !relay.loaded}
+				<p class="empty" role="status">Cargando ajustes…</p>
 			{:else}
-				<div class="empty">
-					<p>No hay respuestas pendientes.</p>
-					{#if !botAvailable}
-						<button class="btn btn-ghost" type="button" onclick={() => show('settings', true)}>Elegir bot <ArrowRight size={16} aria-hidden="true" /></button>
-					{/if}
+				<div class="settings">
+					<section class="group">
+						<h3>Atención</h3>
+						{#if relay.bots.length}
+							<label class="select-bot">
+								<span>Bot que responde</span>
+								<select class="field" value={botAvailable ? relay.settings.bot : ''} onchange={(event) => relay.choose({ bot: event.currentTarget.value, ...(event.currentTarget.value ? {} : { on: false }) })}>
+									<option value="">Elige un bot</option>
+									{#each relay.bots as bot (bot.id)}<option value={bot.id}>{bot.name}</option>{/each}
+								</select>
+							</label>
+						{:else}
+							<p class="muted">Crea un bot en Vendebot para elegirlo aquí.</p>
+							<a class="btn btn-ghost go-bots" href="/plugin/plus/bots">Ir a Bots <ArrowRight size={16} aria-hidden="true" /></a>
+						{/if}
+						<label class="option">
+							<span>
+								<strong id={`${uid}-attend`}>Atender WhatsApp</strong>
+								<small id={`${uid}-attend-help`}>Solo mensajes nuevos de chats individuales sin silenciar.</small>
+							</span>
+							<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-attend`} aria-describedby={`${uid}-attend-help`} checked={relay.settings.on} disabled={!botAvailable} onchange={(event) => relay.choose({ on: event.currentTarget.checked })} />
+						</label>
+						<label class="option">
+							<span>
+								<strong id={`${uid}-auto`}>Envío automático</strong>
+								<small id={`${uid}-auto-help`}>{relay.settings.auto ? 'El bot envía sus respuestas.' : 'Tú apruebas cada respuesta.'}</small>
+							</span>
+							<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-auto`} aria-describedby={`${uid}-auto-help`} checked={relay.settings.auto} onchange={(event) => relay.choose({ auto: event.currentTarget.checked })} />
+						</label>
+					</section>
+
+					<section class="group">
+						<h3>Contactos</h3>
+						<label class="option">
+							<span>
+								<strong id={`${uid}-test`}>Modo de prueba</strong>
+								<small id={`${uid}-test-help`}>{relay.settings.test ? (relay.settings.only.length ? 'Solo atiende a los contactos elegidos.' : 'Elige a quién puede responder.') : 'Atiende a todos los contactos elegibles.'}</small>
+							</span>
+							<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-test`} aria-describedby={`${uid}-test-help`} checked={relay.settings.test} onchange={(event) => relay.choose({ test: event.currentTarget.checked })} />
+						</label>
+						{#if relay.settings.test}
+							<ContactPicker
+								label="Nombre del chat"
+								chosen={relay.settings.only}
+								available={relay.names}
+								onadd={(name) => relay.choose({ only: [...relay.settings.only, name] })}
+								onremove={(name) => relay.choose({ only: relay.settings.only.filter((one) => one !== name) })}
+							/>
+						{/if}
+
+						<details class="team">
+							<summary>
+								<span>Preguntas al equipo</span>
+								{#if relay.asks.length}<span class="count">{relay.asks.length}<span class="sr-only"> sin responder</span></span>{/if}
+								<ChevronDown size={16} aria-hidden="true" />
+							</summary>
+							<p class="muted">El bot consulta a estas personas o grupos. La primera respuesta se usa para contestar al cliente.</p>
+							<ContactPicker
+								label="Grupo o persona"
+								chosen={relay.settings.team}
+								available={relay.names}
+								onadd={(name) => relay.choose({ team: [...relay.settings.team, name], only: relay.settings.only.filter((one) => one !== name) })}
+								onremove={(name) => relay.choose({ team: relay.settings.team.filter((one) => one !== name) })}
+							/>
+						</details>
+					</section>
 				</div>
 			{/if}
-		{/if}
-	</div>
+		</div>
 
-	<div class="pane" id={`${uid}-settings`} role="tabpanel" aria-labelledby={`${uid}-tab-settings`} tabindex="0" hidden={view !== 'settings'}>
-		{#if !relay.loaded}
-			<p class="empty" role="status">Cargando ajustes…</p>
-		{:else}
-			<div class="settings">
-				<section class="group">
-					<h3>Atención</h3>
-					{#if relay.bots.length}
-						<label class="select-bot">
-							<span>Bot que responde</span>
-							<select class="field" value={botAvailable ? relay.settings.bot : ''} onchange={(event) => relay.choose({ bot: event.currentTarget.value, ...(event.currentTarget.value ? {} : { on: false }) })}>
-								<option value="">Elige un bot</option>
-								{#each relay.bots as bot (bot.id)}<option value={bot.id}>{bot.name}</option>{/each}
-							</select>
-						</label>
-					{:else}
-						<p class="muted">Crea un bot en Vendebot para elegirlo aquí.</p>
-						<a class="btn btn-ghost go-bots" href="/plugin/plus/bots">Ir a Bots <ArrowRight size={16} aria-hidden="true" /></a>
-					{/if}
-					<label class="option">
-						<span>
-							<strong id={`${uid}-attend`}>Atender WhatsApp</strong>
-							<small id={`${uid}-attend-help`}>Solo mensajes nuevos de chats individuales sin silenciar.</small>
-						</span>
-						<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-attend`} aria-describedby={`${uid}-attend-help`} checked={relay.settings.on} disabled={!botAvailable} onchange={(event) => relay.choose({ on: event.currentTarget.checked })} />
-					</label>
-					<label class="option">
-						<span>
-							<strong id={`${uid}-auto`}>Envío automático</strong>
-							<small id={`${uid}-auto-help`}>{relay.settings.auto ? 'El bot envía sus respuestas.' : 'Tú apruebas cada respuesta.'}</small>
-						</span>
-						<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-auto`} aria-describedby={`${uid}-auto-help`} checked={relay.settings.auto} onchange={(event) => relay.choose({ auto: event.currentTarget.checked })} />
-					</label>
-				</section>
-
-				<section class="group">
-					<h3>Contactos</h3>
-					<label class="option">
-						<span>
-							<strong id={`${uid}-test`}>Modo de prueba</strong>
-							<small id={`${uid}-test-help`}>{relay.settings.test ? (relay.settings.only.length ? 'Solo atiende a los contactos elegidos.' : 'Elige a quién puede responder.') : 'Atiende a todos los contactos elegibles.'}</small>
-						</span>
-						<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-test`} aria-describedby={`${uid}-test-help`} checked={relay.settings.test} onchange={(event) => relay.choose({ test: event.currentTarget.checked })} />
-					</label>
-					{#if relay.settings.test}
-						<ContactPicker
-							label="Nombre del chat"
-							chosen={relay.settings.only}
-							available={relay.names}
-							onadd={(name) => relay.choose({ only: [...relay.settings.only, name] })}
-							onremove={(name) => relay.choose({ only: relay.settings.only.filter((one) => one !== name) })}
-						/>
-					{/if}
-
-					<details class="team">
-						<summary>
-							<span>Preguntas al equipo</span>
-							{#if relay.asks.length}<span class="count">{relay.asks.length}<span class="sr-only"> sin responder</span></span>{/if}
-							<ChevronDown size={16} aria-hidden="true" />
-						</summary>
-						<p class="muted">El bot consulta a estas personas o grupos. La primera respuesta se usa para contestar al cliente.</p>
-						<ContactPicker
-							label="Grupo o persona"
-							chosen={relay.settings.team}
-							available={relay.names}
-							onadd={(name) => relay.choose({ team: [...relay.settings.team, name], only: relay.settings.only.filter((one) => one !== name) })}
-							onremove={(name) => relay.choose({ team: relay.settings.team.filter((one) => one !== name) })}
-						/>
-					</details>
-				</section>
+		<!-- La misma pantalla acompaña ambos paneles y ocupa todo el ancho en su pestaña. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (solo recibe tabindex cuando es el panel de su pestaña) -->
+		<div
+			class="screen-pane"
+			id={`${uid}-web`}
+			role={view === 'web' ? 'tabpanel' : 'region'}
+			aria-labelledby={`${uid}-${view === 'web' ? 'tab-web' : 'web-title'}`}
+			tabindex={view === 'web' ? 0 : undefined}
+		>
+			<div class="web-header">
+				<h3 id={`${uid}-web-title`}>{needsLink ? 'Vincula tu cuenta' : 'WhatsApp Web'}</h3>
+				{#if browsing.standing === 'open'}
+					<button class="btn btn-ghost reload" type="button" aria-label="Recargar WhatsApp Web" onclick={() => browsing.nav('reload')}><RotateCw size={16} aria-hidden="true" /> Recargar</button>
+				{/if}
 			</div>
-		{/if}
-	</div>
-
-	<div class="pane" id={`${uid}-web`} role="tabpanel" aria-labelledby={`${uid}-tab-web`} tabindex="0" hidden={view !== 'web'}>
-		{#if view === 'web'}
+			{#if needsLink}
+				<p class="muted link-help">En tu teléfono, abre WhatsApp → Dispositivos vinculados → Vincular un dispositivo y escanea el código.</p>
+			{/if}
 			{#if problem}
 				<div class="web-error">
-					<h3>{problem.title}</h3>
+					<h4>{problem.title}</h4>
 					<p class="muted">{problem.detail}</p>
 				</div>
 			{:else}
-				<div class="web-header">
-					{#if needsLink}
-						<div>
-							<h3>Vincula tu cuenta</h3>
-							<p class="muted">En tu teléfono, abre WhatsApp → Dispositivos vinculados → Vincular un dispositivo y escanea el código.</p>
-						</div>
-					{/if}
-					{#if browsing.standing === 'open'}
-						<button class="btn btn-ghost reload" type="button" aria-label="Recargar WhatsApp Web" onclick={() => browsing.nav('reload')}><RotateCw size={16} aria-hidden="true" /> Recargar</button>
-					{/if}
-				</div>
 				<div class="viewer"><Page bare compact /></div>
 			{/if}
-		{/if}
+		</div>
 	</div>
 </div>
 
 <style>
 	.whatsapp {
 		container-type: inline-size;
-		width: min(100%, 68rem);
+		width: min(100%, 88rem);
 		margin-inline: auto;
 		padding: 1.25rem clamp(1rem, 3vw, 2rem) 2rem;
 		overflow-wrap: anywhere;
@@ -418,12 +424,27 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.pane {
+	.workspace {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: 1.5rem;
 		padding-top: 1.25rem;
 	}
 
-	.replies {
-		max-width: 46rem;
+	.settings-pane {
+		container-type: inline-size;
+	}
+
+	.workspace:not(.web-only) .screen-pane {
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--color-line);
+	}
+
+	.screen-pane {
+		width: 100%;
+		max-width: max(19.2rem, calc((100dvh - 13rem) * 1.6));
+		justify-self: center;
 	}
 
 	.queue-heading {
@@ -644,19 +665,21 @@
 
 	.web-header {
 		display: flex;
-		align-items: start;
+		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
+		min-height: 40px;
+		margin-bottom: 0.625rem;
+	}
+
+	.link-help {
+		max-width: 55ch;
 		margin-bottom: 0.75rem;
 	}
 
-	.web-header:empty {
-		margin-bottom: 0;
-	}
-
-	.web-header h3,
-	.web-error h3 {
+	.web-error h4 {
 		margin-bottom: 0.25rem;
+		font-weight: 600;
 	}
 
 	.reload {
@@ -667,7 +690,6 @@
 	.viewer {
 		--under: 0px;
 		aspect-ratio: 16 / 10;
-		max-height: max(12rem, calc(100dvh - 13rem));
 	}
 
 	.viewer :global(.browser.compact) {
@@ -679,6 +701,21 @@
 		padding: 1rem;
 		border: 1px solid var(--color-line-strong);
 		border-radius: var(--radius);
+	}
+
+	@media (width >= 64rem) {
+		@container (min-width: 45rem) {
+			.workspace:not(.web-only) {
+				grid-template-columns: clamp(20rem, 34%, 30rem) minmax(0, 1fr);
+			}
+
+			.workspace:not(.web-only) .screen-pane {
+				position: sticky;
+				top: 0.75rem;
+				padding-top: 0;
+				border-top: 0;
+			}
+		}
 	}
 
 	@container (max-width: 46rem) {
