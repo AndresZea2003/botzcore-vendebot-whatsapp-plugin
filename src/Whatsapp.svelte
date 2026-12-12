@@ -704,16 +704,97 @@
 	}
 
 	@media (width >= 64rem) {
+		.whatsapp {
+			display: flex;
+			flex-direction: column;
+			height: 100%;
+			padding-block: 0.625rem 0.75rem;
+		}
+
+		.heading,
+		.tabs {
+			flex: none;
+		}
+
+		.heading {
+			margin-bottom: 0.375rem;
+		}
+
+		.identity {
+			font-size: 1.375rem;
+			line-height: 1.35;
+		}
+
 		@container (min-width: 45rem) {
+			.workspace {
+				flex: 1;
+				min-height: 0;
+				grid-template-rows: minmax(0, 1fr);
+				align-items: stretch;
+				padding-top: 0.75rem;
+			}
+
 			.workspace:not(.web-only) {
 				grid-template-columns: clamp(20rem, 34%, 30rem) minmax(0, 1fr);
 			}
 
 			.workspace:not(.web-only) .screen-pane {
-				position: sticky;
-				top: 0.75rem;
 				padding-top: 0;
 				border-top: 0;
+			}
+
+			.pane {
+				min-height: 0;
+				overflow-y: auto;
+				overscroll-behavior-y: contain;
+				scrollbar-width: thin;
+				padding: 0 0.1875rem 0.375rem;
+			}
+
+			.screen-pane {
+				display: flex;
+				flex-direction: column;
+				min-height: 0;
+				max-width: none;
+			}
+
+			.web-header,
+			.link-help {
+				flex: none;
+			}
+
+			.viewer {
+				flex: 1;
+				min-height: 0;
+				aspect-ratio: auto;
+			}
+
+			.draft,
+			.group {
+				padding: 0.75rem;
+			}
+
+			.reply {
+				height: 4.5rem;
+				min-height: 4.5rem;
+				margin-top: 0.5rem;
+				padding: 0.5rem 0.625rem;
+			}
+
+			.actions,
+			.team {
+				margin-top: 0.5rem;
+			}
+
+			.option {
+				min-height: 44px;
+				padding-block: 0.5rem;
+			}
+
+			.notice {
+				max-height: 5rem;
+				overflow-y: auto;
+				margin-top: 0.5rem;
 			}
 		}
 	}
