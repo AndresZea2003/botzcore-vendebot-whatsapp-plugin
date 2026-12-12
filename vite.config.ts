@@ -7,10 +7,12 @@ import { defineConfig } from 'vite';
 export default defineConfig({
 	// `__NAVEGADOR_PUENTE__`: solo al trabajar en él (scripts/dev.ts), por dónde la página habla con el programa sin motor.
 	define: { 'process.env.NODE_ENV': JSON.stringify('production'), __NAVEGADOR_PUENTE__: JSON.stringify(process.env.NAVEGADOR_PUENTE ?? '') },
-	plugins: [tailwindcss(), svelte({ compilerOptions: { css: 'injected', runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true) } })],
+	// Conserva light-dark() dentro de la raíz en sombra, donde los reemplazos de :root no se aplican.
+	plugins: [tailwindcss({ optimize: false }), svelte({ compilerOptions: { css: 'injected', runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true) } })],
 	server: { fs: { strict: false } },
 	build: {
 		target: 'es2023',
+		cssTarget: ['chrome131', 'safari18', 'firefox120'],
 		outDir: 'built',
 		emptyOutDir: true,
 		lib: { entry: 'src/ui.ts', formats: ['es'], fileName: () => 'ui.js' },

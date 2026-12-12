@@ -1,521 +1,728 @@
 <script module lang="ts">
-	/** Cómo está WhatsApp Web, como lo dice el programa (`wa.state`). */
 	type Linked = 'loading' | 'qr' | 'ready' | 'away';
-	/** Lo último que se supo, mientras Vendebot siga abierto: quien vuelve a la página lo ve así desde el principio, y no «abriendo». */
+	// La última conexión conocida, al volver a esta sección durante la misma sesión.
 	let known: Linked = 'loading';
 </script>
 
 <script lang="ts">
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Inbox from '@lucide/svelte/icons/inbox';
+	import Monitor from '@lucide/svelte/icons/monitor';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import Send from '@lucide/svelte/icons/send';
-	import X from '@lucide/svelte/icons/x';
-	import { relay, type Draft } from './relay.svelte.ts';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import { siWhatsapp } from 'simple-icons';
+	import { tick } from 'svelte';
 	import Page from '../../botzcore-vendebot-navegador-plugin/src/Page.svelte';
 	import { browsing } from '../../botzcore-vendebot-navegador-plugin/src/browsing.svelte.ts';
+	import ContactPicker from './ContactPicker.svelte';
+	import { relay, type Draft } from './relay.svelte.ts';
 
-	// WhatsApp Web, a la vista: en un navegador del negocio que corre en un equipo de la persona, y que se maneja desde
-	// aquí como el del plugin Navegador (es su pieza). Arriba, cómo está la cuenta: sin vincular, mientras enseña su
-	// código; dentro, una vez escaneado. La sesión queda en ese equipo, en la carpeta de este plugin.
+	const tabs = [
+		{ id: 'replies', label: 'Respuestas', icon: Inbox },
+		{ id: 'settings', label: 'Ajustes', icon: SlidersHorizontal },
+		{ id: 'web', label: 'WhatsApp Web', icon: Monitor }
+	] as const;
+	type View = (typeof tabs)[number]['id'];
 
+	const uid = $props.id();
 	let linked = $state<Linked>(known);
+	let selected = $state<View>();
+	let tablist = $state<HTMLElement>();
+	const connected = $derived(browsing.standing === 'open' && !browsing.stalled && linked === 'ready');
+	const needsLink = $derived(browsing.standing === 'open' && !browsing.stalled && linked === 'qr');
+	const problem = $derived.by(() => {
+		if (browsing.standing === 'machineless') return { title: 'Equipo sin conexión', detail: 'Enciende el motor de botzcore en tu equipo.' };
+		if (browsing.standing === 'browserless') return { title: 'Instala Chrome o Edge', detail: `Instálalo en ${browsing.machine ?? 'tu equipo'}. WhatsApp Web se abrirá automáticamente.` };
+		if (browsing.standing === 'wrong') return { title: 'No se pudo abrir WhatsApp Web', detail: browsing.trouble };
+		return undefined;
+	});
+	const connection = $derived(
+		connected ? 'Cuenta vinculada' : needsLink ? 'Sin vincular' : problem ? 'No disponible' : browsing.stalled ? 'Reconectando…' : 'Abriendo WhatsApp Web…'
+	);
+	const view = $derived(selected ?? (linked === 'ready' && !problem ? 'replies' : 'web'));
+	const botAvailable = $derived(relay.bots.some(({ id }) => id === relay.settings.bot));
+	const note = $derived(relay.busy || relay.note === 'Al día.' ? '' : relay.note);
+	const drafts = $derived(relay.drafts.filter(({ chat }) => chat !== 'Prueba'));
+	const samples = $derived(relay.drafts.filter(({ chat }) => chat === 'Prueba'));
+
 	$effect(() => {
 		known = linked;
 	});
 
-	// Se le pregunta mientras su página está a la vista: seguido mientras no está dentro, y de tarde en tarde después.
+	// Consulta el estado mientras la sección está abierta y el navegador contesta.
 	$effect(() => {
 		if (browsing.standing !== 'open') return;
 		let on = true;
-		void (async () => {
-			while (on) {
-				const said = (await browsing.tell({ does: 'wa.state' }).catch(() => undefined)) as { state?: Linked } | undefined;
-				if (!on) return;
-				if (said?.state) linked = said.state;
-				await new Promise((done) => setTimeout(done, linked === 'ready' ? 8000 : 2500));
-			}
-		})();
-		return () => (on = false);
+		let timer: ReturnType<typeof setTimeout>;
+
+		async function check() {
+			const said = (await browsing.tell({ does: 'wa.state' }).catch(() => undefined)) as { state?: Linked } | undefined;
+			if (!on) return;
+			if (said?.state) linked = said.state;
+			timer = setTimeout(check, linked === 'ready' ? 8000 : 2500);
+		}
+
+		void check();
+		return () => {
+			on = false;
+			clearTimeout(timer);
+		};
 	});
 
-	const says: Record<Linked, { label: string; more: string }> = {
-		loading: { label: 'Abriendo', more: 'WhatsApp Web se está abriendo en tu equipo.' },
-		away: { label: 'Abriendo', more: 'WhatsApp Web se está abriendo en tu equipo.' },
-		qr: { label: 'Sin vincular', more: 'En tu teléfono: WhatsApp → Dispositivos vinculados → Vincular un dispositivo, y escanea el código de abajo.' },
-		ready: { label: 'Vinculado', more: 'Tu cuenta está dentro. La sesión queda guardada en este equipo.' }
-	};
-	/** Lo que no deja abrirlo, si algo: sin equipo que conteste, sin navegador en él, o lo que falló, como él lo dice. */
-	const stuck = $derived.by(() => {
-		if (browsing.standing === 'machineless') return { label: 'Sin equipo', more: 'Ningún equipo tuyo contesta ahora. WhatsApp Web corre en un equipo con el motor de botzcore encendido.' };
-		if (browsing.standing === 'browserless') return { label: 'Falta Chrome', more: `Instala Chrome o Edge en ${browsing.machine ?? 'tu equipo'} y WhatsApp Web se abre solo.` };
-		if (browsing.standing === 'wrong') return { label: 'No se abrió', more: `${browsing.trouble} Se vuelve a intentar solo.` };
-		return undefined;
+	$effect(() => {
+		if (connected && relay.loaded) void relay.look();
 	});
-	const now = $derived(stuck ?? (browsing.standing === 'open' ? says[linked] : says.loading));
 
-	// Lo que su persona retoca de cada respuesta antes de aprobarla, por cuál es.
+	async function show(id: View, focus = false) {
+		selected = id;
+		if (!focus) return;
+		await tick();
+		tablist?.querySelector<HTMLButtonElement>(`[data-view="${id}"]`)?.focus();
+	}
+
+	function tabKeys(event: KeyboardEvent, index: number) {
+		const last = tabs.length - 1;
+		let next: number;
+		switch (event.key) {
+			case 'ArrowRight': next = (index + 1) % tabs.length; break;
+			case 'ArrowLeft': next = (index + last) % tabs.length; break;
+			case 'Home': next = 0; break;
+			case 'End': next = last; break;
+			default: return;
+		}
+		event.preventDefault();
+		void show(tabs[next].id, true);
+	}
+
 	let edited = $state<Record<string, string>>({});
 	const textOf = (draft: Draft) => edited[draft.id] ?? draft.reply;
 	let sending = $state<string>();
+
 	async function approve(draft: Draft) {
+		if (sending) return;
 		sending = draft.id;
-		await relay.approve(draft, textOf(draft));
-		sending = undefined;
+		try {
+			await relay.approve(draft, textOf(draft));
+			if (!relay.drafts.some(({ id }) => id === draft.id)) delete edited[draft.id];
+		} finally {
+			sending = undefined;
+		}
 	}
-	// A quién se atiende en modo de prueba: se elige entre los chats que se ven en WhatsApp, por su nombre.
-	let adding = $state('');
-	$effect(() => {
-		if (browsing.standing === 'open' && linked === 'ready' && relay.loaded) void relay.look();
-	});
-	function add() {
-		const name = adding.trim();
-		if (!name || relay.settings.only.includes(name)) return;
-		adding = '';
-		void relay.choose({ only: [...relay.settings.only, name] });
-	}
-	const offered = $derived(relay.names.filter((name) => !relay.settings.only.includes(name)));
 
-	// Su equipo: a quién le pregunta su bot lo que no sabe. Un grupo, o las personas que elija, por su nombre en WhatsApp.
-	let teaming = $state('');
-	function team() {
-		const name = teaming.trim();
-		if (!name || relay.settings.team.includes(name)) return;
-		teaming = '';
-		// Quien contesta lo que el bot pregunta no es un cliente: sale de los contactos de la prueba, si estaba.
-		void relay.choose({ team: [...relay.settings.team, name], only: relay.settings.only.filter((one) => one !== name) });
+	async function discard(draft: Draft) {
+		await relay.discard(draft);
+		delete edited[draft.id];
 	}
-	const teamable = $derived(relay.names.filter((name) => !relay.settings.team.includes(name)));
 
-	// Una prueba sin WhatsApp: lo que el bot contestaría a un cliente que escribe eso.
+	let testing = $state(false);
 	let sample = $state('');
+	async function tryBot(event: SubmitEvent) {
+		event.preventDefault();
+		const text = sample.trim();
+		if (!text || !botAvailable || relay.busy) return;
+		await relay.tried(text);
+		if (!relay.note && sample.trim() === text) sample = '';
+	}
 </script>
 
 <div class="whatsapp">
-	<div class="strip">
-		<span class="state" data-on={browsing.standing === 'open' && linked === 'ready'} data-wait={!stuck && (browsing.standing !== 'open' || linked === 'loading' || linked === 'away')}>
-			<span class="dot" aria-hidden="true"></span>{now.label}
-		</span>
-		<p class="more" role="status">{now.more}</p>
-		<button class="icon-btn" type="button" aria-label="Recargar WhatsApp Web" title="Recargar WhatsApp Web" disabled={browsing.standing !== 'open'} onclick={() => browsing.nav('reload')}>
-			<RotateCw class="size-4" />
-		</button>
+	<header class="heading">
+		<h2 class="identity">
+			<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={siWhatsapp.path} /></svg>
+			WhatsApp
+		</h2>
+		<p class="connection" data-tone={connected ? 'ready' : needsLink || problem ? 'warn' : 'neutral'} role="status">
+			<span aria-hidden="true"></span>{connection}
+		</p>
+	</header>
+
+	<div class="tabs" role="tablist" aria-label="WhatsApp" bind:this={tablist}>
+		{#each tabs as tab, index (tab.id)}
+			<button
+				id={`${uid}-tab-${tab.id}`}
+				data-view={tab.id}
+				type="button"
+				role="tab"
+				aria-selected={view === tab.id}
+				aria-controls={`${uid}-${tab.id}`}
+				tabindex={view === tab.id ? 0 : -1}
+				onclick={() => show(tab.id)}
+				onkeydown={(event) => tabKeys(event, index)}
+			>
+				<tab.icon size={16} aria-hidden="true" />
+				<span>{tab.label}</span>
+				{#if tab.id === 'replies' && drafts.length}<span class="count">{drafts.length}</span>{/if}
+			</button>
+		{/each}
 	</div>
-	<div class="body">
-		<aside class="side" aria-label="Quién contesta en WhatsApp">
-			{#if relay.loaded}
-				<section class="part">
-					<label class="row">
-						<span class="what"><span class="name">Atender WhatsApp</span><span class="aside">Lo que llegue desde que lo enciendas. Nunca grupos ni chats silenciados.</span></span>
-						<input class="toggle" type="checkbox" role="switch" checked={relay.settings.on} disabled={!relay.settings.bot} onchange={(event) => relay.choose({ on: event.currentTarget.checked })} />
+
+	{#if relay.loaded && note}
+		<p class="notice" role="status">{note}</p>
+	{/if}
+
+	<div class="pane replies" id={`${uid}-replies`} role="tabpanel" aria-labelledby={`${uid}-tab-replies`} tabindex="0" hidden={view !== 'replies'}>
+		<div class="queue-heading">
+			<h3>Por aprobar</h3>
+			{#if botAvailable}
+				<button class="btn btn-ghost test-button" type="button" aria-expanded={testing} aria-controls={`${uid}-test-bot`} onclick={() => (testing = !testing)}>
+					Probar el bot <ChevronDown size={16} aria-hidden="true" />
+				</button>
+			{/if}
+		</div>
+		{#if !relay.loaded}
+			<p class="empty" role="status">Cargando respuestas…</p>
+		{:else}
+			{#if botAvailable}
+				<div class="test" id={`${uid}-test-bot`} hidden={!testing}>
+					<form class="form-row" onsubmit={tryBot}>
+						<input class="field" type="text" aria-label="Mensaje de prueba" placeholder="Escribe como si fueras un cliente" bind:value={sample} />
+						<button class="btn" type="submit" disabled={relay.busy || !sample.trim()}>{relay.busy ? 'Probando…' : 'Probar'}</button>
+					</form>
+					<p class="muted">La respuesta aparece aquí y no se envía por WhatsApp.</p>
+				</div>
+			{/if}
+			{#if relay.drafts.length}
+				<ul class="drafts">
+					{#each [...samples, ...drafts] as draft (draft.id)}
+						{@const example = draft.chat === 'Prueba'}
+						<li class="draft">
+							<h4>{example ? 'Resultado de prueba' : draft.chat}</h4>
+							{#if draft.asked}<p class="asked">{draft.asked}</p>{/if}
+							<textarea class="field reply" rows="3" aria-label="Respuesta para {draft.chat}" value={textOf(draft)} oninput={(event) => (edited[draft.id] = event.currentTarget.value)}></textarea>
+							<div class="actions">
+								<button class="btn btn-ghost" type="button" disabled={sending === draft.id} onclick={() => discard(draft)}>Descartar</button>
+								<button class="btn btn-primary" type="button" disabled={!!sending || !textOf(draft).trim()} onclick={() => approve(draft)}>
+									{#if !example}<Send size={15} aria-hidden="true" />{/if}
+									{example ? 'Listo' : sending === draft.id ? 'Enviando…' : 'Enviar'}
+								</button>
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<div class="empty">
+					<p>No hay respuestas pendientes.</p>
+					{#if !botAvailable}
+						<button class="btn btn-ghost" type="button" onclick={() => show('settings', true)}>Elegir bot <ArrowRight size={16} aria-hidden="true" /></button>
+					{/if}
+				</div>
+			{/if}
+		{/if}
+	</div>
+
+	<div class="pane" id={`${uid}-settings`} role="tabpanel" aria-labelledby={`${uid}-tab-settings`} tabindex="0" hidden={view !== 'settings'}>
+		{#if !relay.loaded}
+			<p class="empty" role="status">Cargando ajustes…</p>
+		{:else}
+			<div class="settings">
+				<section class="group">
+					<h3>Atención</h3>
+					{#if relay.bots.length}
+						<label class="select-bot">
+							<span>Bot que responde</span>
+							<select class="field" value={botAvailable ? relay.settings.bot : ''} onchange={(event) => relay.choose({ bot: event.currentTarget.value, ...(event.currentTarget.value ? {} : { on: false }) })}>
+								<option value="">Elige un bot</option>
+								{#each relay.bots as bot (bot.id)}<option value={bot.id}>{bot.name}</option>{/each}
+							</select>
+						</label>
+					{:else}
+						<p class="muted">Crea un bot en Vendebot para elegirlo aquí.</p>
+						<a class="btn btn-ghost go-bots" href="/plugin/plus/bots">Ir a Bots <ArrowRight size={16} aria-hidden="true" /></a>
+					{/if}
+					<label class="option">
+						<span>
+							<strong id={`${uid}-attend`}>Atender WhatsApp</strong>
+							<small id={`${uid}-attend-help`}>Solo mensajes nuevos de chats individuales sin silenciar.</small>
+						</span>
+						<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-attend`} aria-describedby={`${uid}-attend-help`} checked={relay.settings.on} disabled={!botAvailable} onchange={(event) => relay.choose({ on: event.currentTarget.checked })} />
 					</label>
-					<label class="field-row">
-						<span class="label">Contesta</span>
-						<select class="pick" value={relay.settings.bot} onchange={(event) => relay.choose({ bot: event.currentTarget.value, ...(event.currentTarget.value ? {} : { on: false }) })}>
-							<option value="">Elige un bot</option>
-							{#each relay.bots as bot (bot.id)}<option value={bot.id}>{bot.name}</option>{/each}
-						</select>
+					<label class="option">
+						<span>
+							<strong id={`${uid}-auto`}>Envío automático</strong>
+							<small id={`${uid}-auto-help`}>{relay.settings.auto ? 'El bot envía sus respuestas.' : 'Tú apruebas cada respuesta.'}</small>
+						</span>
+						<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-auto`} aria-describedby={`${uid}-auto-help`} checked={relay.settings.auto} onchange={(event) => relay.choose({ auto: event.currentTarget.checked })} />
 					</label>
-					<label class="row">
-						<span class="what"><span class="name">Modo de prueba</span><span class="aside">{relay.settings.test ? 'Solo se atiende a los contactos que elijas aquí.' : 'Se atiende a cualquiera que escriba.'}</span></span>
-						<input class="toggle" type="checkbox" role="switch" checked={relay.settings.test} onchange={(event) => relay.choose({ test: event.currentTarget.checked })} />
+				</section>
+
+				<section class="group">
+					<h3>Contactos</h3>
+					<label class="option">
+						<span>
+							<strong id={`${uid}-test`}>Modo de prueba</strong>
+							<small id={`${uid}-test-help`}>{relay.settings.test ? (relay.settings.only.length ? 'Solo atiende a los contactos elegidos.' : 'Elige a quién puede responder.') : 'Atiende a todos los contactos elegibles.'}</small>
+						</span>
+						<input class="toggle" type="checkbox" role="switch" aria-labelledby={`${uid}-test`} aria-describedby={`${uid}-test-help`} checked={relay.settings.test} onchange={(event) => relay.choose({ test: event.currentTarget.checked })} />
 					</label>
 					{#if relay.settings.test}
-						<div class="only">
-							{#if relay.settings.only.length}
-								<ul class="chosen" aria-label="Contactos de la prueba">
-									{#each relay.settings.only as name (name)}
-										<li class="who">
-											<span class="who-name">{name}</span>
-											<button type="button" class="who-out" aria-label="Quitar a {name}" onclick={() => relay.choose({ only: relay.settings.only.filter((one) => one !== name) })}><X class="size-3" /></button>
-										</li>
-									{/each}
-								</ul>
-							{/if}
-							<form
-								class="add"
-								onsubmit={(event) => {
-									event.preventDefault();
-									add();
-								}}
-							>
-								<input class="pick" type="text" list="whatsapp-chats" placeholder="Nombre del chat, como sale en WhatsApp" aria-label="Añadir un contacto a la prueba" bind:value={adding} />
-								<datalist id="whatsapp-chats">{#each offered as name (name)}<option value={name}></option>{/each}</datalist>
-								<button class="btn" type="submit" disabled={!adding.trim()}>Añadir</button>
-							</form>
+						<ContactPicker
+							label="Nombre del chat"
+							chosen={relay.settings.only}
+							available={relay.names}
+							onadd={(name) => relay.choose({ only: [...relay.settings.only, name] })}
+							onremove={(name) => relay.choose({ only: relay.settings.only.filter((one) => one !== name) })}
+						/>
+					{/if}
+
+					<details class="team">
+						<summary>
+							<span>Preguntas al equipo</span>
+							{#if relay.asks.length}<span class="count">{relay.asks.length}<span class="sr-only"> sin responder</span></span>{/if}
+							<ChevronDown size={16} aria-hidden="true" />
+						</summary>
+						<p class="muted">El bot consulta a estas personas o grupos. La primera respuesta se usa para contestar al cliente.</p>
+						<ContactPicker
+							label="Grupo o persona"
+							chosen={relay.settings.team}
+							available={relay.names}
+							onadd={(name) => relay.choose({ team: [...relay.settings.team, name], only: relay.settings.only.filter((one) => one !== name) })}
+							onremove={(name) => relay.choose({ team: relay.settings.team.filter((one) => one !== name) })}
+						/>
+					</details>
+				</section>
+			</div>
+		{/if}
+	</div>
+
+	<div class="pane" id={`${uid}-web`} role="tabpanel" aria-labelledby={`${uid}-tab-web`} tabindex="0" hidden={view !== 'web'}>
+		{#if view === 'web'}
+			{#if problem}
+				<div class="web-error">
+					<h3>{problem.title}</h3>
+					<p class="muted">{problem.detail}</p>
+				</div>
+			{:else}
+				<div class="web-header">
+					{#if needsLink}
+						<div>
+							<h3>Vincula tu cuenta</h3>
+							<p class="muted">En tu teléfono, abre WhatsApp → Dispositivos vinculados → Vincular un dispositivo y escanea el código.</p>
 						</div>
 					{/if}
-					<label class="row">
-						<span class="what"><span class="name">Que conteste solo</span><span class="aside">{relay.settings.auto ? 'Manda lo que el bot conteste, sin esperarte.' : 'Apruebas tú cada respuesta antes de que salga.'}</span></span>
-						<input class="toggle" type="checkbox" role="switch" checked={relay.settings.auto} onchange={(event) => relay.choose({ auto: event.currentTarget.checked })} />
-					</label>
-					<div class="row">
-						<span class="what"
-							><span class="name">Preguntarle a tu equipo</span><span class="aside"
-								>{relay.settings.team.length ? 'Lo que tu bot no sepa se lo pregunta ahí, y lo que le contesten se lo dice al cliente.' : 'Elige un grupo o personas de WhatsApp: lo que tu bot no sepa se lo pregunta a ellos.'}</span
-							></span
-						>
-					</div>
-					<div class="only">
-						{#if relay.settings.team.length}
-							<ul class="chosen" aria-label="A quién le pregunta tu bot">
-								{#each relay.settings.team as name (name)}
-									<li class="who">
-										<span class="who-name">{name}</span>
-										<button type="button" class="who-out" aria-label="Dejar de preguntarle a {name}" onclick={() => relay.choose({ team: relay.settings.team.filter((one) => one !== name) })}><X class="size-3" /></button>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-						<form
-							class="add"
-							onsubmit={(event) => {
-								event.preventDefault();
-								team();
-							}}
-						>
-							<input class="pick" type="text" list="whatsapp-team" placeholder="Grupo o persona, como sale en WhatsApp" aria-label="Añadir a quién le pregunta tu bot" bind:value={teaming} />
-							<datalist id="whatsapp-team">{#each teamable as name (name)}<option value={name}></option>{/each}</datalist>
-							<button class="btn" type="submit" disabled={!teaming.trim()}>Añadir</button>
-						</form>
-						{#if relay.asks.length}<p class="waiting">{relay.asks.length === 1 ? 'Una pregunta espera respuesta.' : `${relay.asks.length} preguntas esperan respuesta.`}</p>{/if}
-					</div>
-				</section>
-
-				<section class="part grow">
-					<h2 class="label">Por aprobar</h2>
-					{#if relay.note}<p class="status" role="status">{relay.note}</p>{/if}
-					<ul class="drafts">
-						{#each relay.drafts as draft (draft.id)}
-							<li class="draft">
-								<p class="from">{draft.chat}</p>
-								<p class="asked">{draft.asked}</p>
-								<textarea class="reply" rows="4" aria-label="Respuesta para {draft.chat}" value={textOf(draft)} oninput={(event) => (edited[draft.id] = event.currentTarget.value)}></textarea>
-								<div class="acts">
-									<button class="btn btn-ghost" type="button" onclick={() => relay.discard(draft)}><X class="size-4" /> Descartar</button>
-									<button class="btn" type="button" disabled={sending === draft.id || !textOf(draft).trim()} onclick={() => approve(draft)}>
-										<Send class="size-4" />{draft.chat === 'Prueba' ? 'Vale' : 'Enviar'}
-									</button>
-								</div>
-							</li>
-						{:else}
-							<li class="none">Aquí aparece lo que tu bot conteste, para que lo mires antes de enviarlo.</li>
-						{/each}
-					</ul>
-				</section>
-
-				<form
-					class="try"
-					onsubmit={(event) => {
-						event.preventDefault();
-						const said = sample.trim();
-						if (!said) return;
-						sample = '';
-						void relay.tried(said);
-					}}
-				>
-					<input class="pick" type="text" placeholder="Prueba: escribe como un cliente" aria-label="Probar con un mensaje de ejemplo" bind:value={sample} disabled={!relay.settings.bot || relay.busy} />
-					<button class="btn" type="submit" disabled={!relay.settings.bot || relay.busy || !sample.trim()}>Probar</button>
-				</form>
+					{#if browsing.standing === 'open'}
+						<button class="btn btn-ghost reload" type="button" aria-label="Recargar WhatsApp Web" onclick={() => browsing.nav('reload')}><RotateCw size={16} aria-hidden="true" /> Recargar</button>
+					{/if}
+				</div>
+				<div class="viewer"><Page bare compact /></div>
 			{/if}
-		</aside>
-		<div class="view"><Page bare /></div>
+		{/if}
 	</div>
 </div>
 
 <style>
-	/* Lo que espera respuesta del equipo, dicho bajo su grupo. */
-	.waiting {
-		margin-top: 0.375rem;
-		color: var(--color-muted);
-		font-size: 0.75rem;
-	}
-
 	.whatsapp {
 		container-type: inline-size;
-		display: flex;
-		flex-direction: column;
-		height: 100%;
-		min-height: 24rem;
+		width: min(100%, 68rem);
+		margin-inline: auto;
+		padding: 1.25rem clamp(1rem, 3vw, 2rem) 2rem;
+		overflow-wrap: anywhere;
 	}
 
-	/* Cómo está la cuenta, en una línea sobre lo que se ve. */
-	.strip {
+	.heading,
+	.identity,
+	.connection {
 		display: flex;
-		flex: none;
 		align-items: center;
+	}
+
+	.heading {
+		justify-content: space-between;
 		gap: 0.75rem;
-		padding: 0.75rem 1rem 0;
+		margin-bottom: 1rem;
 	}
 
-	.state {
-		display: flex;
-		flex: none;
-		align-items: center;
+	.identity {
+		gap: 0.625rem;
+		font-size: 1.625rem;
+		font-weight: 650;
+		letter-spacing: -0.025em;
+	}
+
+	.identity svg {
+		width: 1.375rem;
+		color: var(--color-good);
+	}
+
+	.connection {
 		gap: 0.5rem;
-		height: 1.75rem;
-		padding-inline: 0.75rem;
-		border-radius: 999px;
-		background: var(--color-warn-soft);
-		color: var(--color-ink);
-		font-size: 0.929rem;
-		font-weight: 500;
-		white-space: nowrap;
-	}
-
-	.dot {
-		width: 0.5rem;
-		height: 0.5rem;
-		border-radius: 50%;
-		background: var(--color-warn);
-	}
-
-	.state[data-on='true'] {
-		background: var(--color-accent-soft);
-	}
-
-	.state[data-on='true'] .dot {
-		background: var(--color-accent);
-	}
-
-	.state[data-wait='true'] {
-		background: color-mix(in oklab, var(--color-ink) 6%, transparent);
 		color: var(--color-muted);
+		font-size: 0.8125rem;
 	}
 
-	.state[data-wait='true'] .dot {
+	.connection span {
+		flex: none;
+		width: 0.4375rem;
+		height: 0.4375rem;
+		border-radius: 50%;
 		background: var(--color-muted);
-		animation: wait 1.2s ease-in-out infinite;
 	}
 
-	@keyframes wait {
-		50% {
-			opacity: 0.3;
-		}
+	.connection[data-tone='ready'] span {
+		background: var(--color-good);
 	}
 
-	@media (prefers-reduced-motion: reduce) {
-		.state[data-wait='true'] .dot {
-			animation: none;
-		}
+	.connection[data-tone='warn'] span {
+		background: var(--color-warning);
 	}
 
-	.more {
-		flex: 1;
-		min-width: 0;
-		color: var(--color-muted);
-		font-size: 0.929rem;
-	}
-
-	.body {
+	.tabs {
 		display: flex;
-		flex: 1;
-		min-height: 0;
+		gap: clamp(0.125rem, 1cqw, 0.75rem);
+		border-bottom: 1px solid var(--color-line);
 	}
 
-	.view {
-		flex: 1;
-		min-width: 0;
-		min-height: 0;
-	}
-
-	/* Quién contesta y lo que espera su visto bueno, al lado de lo que se ve. */
-	.side {
-		display: flex;
-		flex: none;
-		flex-direction: column;
-		gap: 1rem;
-		width: 21rem;
-		min-height: 0;
-		padding: 0.75rem 0 1rem 1rem;
-	}
-
-	.part {
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	.part.grow {
-		flex: 1;
-		min-height: 0;
-	}
-
-	.row,
-	.field-row {
+	.tabs button {
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-	}
-
-	.row {
-		cursor: pointer;
-	}
-
-	.what {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		min-width: 0;
-	}
-
-	.name {
-		font-weight: 500;
-	}
-
-	.aside,
-	.status,
-	.none,
-	.asked {
-		color: var(--color-muted);
-		font-size: 0.857rem;
-	}
-
-	.label {
-		flex: none;
-		color: var(--color-muted);
-		font-size: 0.857rem;
-		font-weight: 500;
-	}
-
-	.pick {
-		flex: 1;
-		min-width: 0;
-		height: 2rem;
-		padding-inline: 0.625rem;
-		border-radius: var(--round-md);
-		background: color-mix(in oklab, var(--color-ink) 5%, transparent);
-		color: inherit;
-		font: inherit;
-	}
-
-	.pick:focus-visible,
-	.reply:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
-	}
-
-	/* Los contactos de la prueba: cada uno con cómo quitarlo, y debajo cómo añadir otro. */
-	.only {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-
-	.chosen {
-		display: flex;
-		flex-wrap: wrap;
+		justify-content: center;
 		gap: 0.375rem;
-	}
-
-	.who {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-		max-width: 100%;
-		height: 1.75rem;
-		padding-inline: 0.625rem 0.25rem;
-		border-radius: 999px;
-		background: color-mix(in oklab, var(--color-ink) 8%, transparent);
-		font-size: 0.929rem;
-	}
-
-	.who-name {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.who-out {
-		display: grid;
-		flex: none;
-		place-items: center;
-		width: 1.25rem;
-		height: 1.25rem;
-		border-radius: 50%;
+		min-width: 0;
+		min-height: 44px;
+		padding: 0.375rem clamp(0.25rem, 1.5cqw, 1rem);
+		border-bottom: 2px solid transparent;
+		border-radius: var(--round-md) var(--round-md) 0 0;
 		color: var(--color-muted);
+		font-size: 0.875rem;
+		font-weight: 500;
+		line-height: 1.2;
 		cursor: pointer;
 	}
 
-	.who-out:hover {
-		background: color-mix(in oklab, var(--color-ink) 12%, transparent);
+	.tabs button[aria-selected='true'] {
+		border-color: var(--color-good);
+		color: var(--color-ink);
+		font-weight: 600;
+	}
+
+	.tabs button:hover,
+	summary:hover {
+		background: color-mix(in oklab, var(--color-ink) 5%, transparent);
 		color: var(--color-ink);
 	}
 
-	.who-out:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 1px;
+	.tabs button :global(svg),
+	summary :global(svg) {
+		flex: none;
 	}
 
-	.add {
+	.count {
+		flex: none;
+		border-radius: 999px;
+		padding: 0.125rem 0.375rem;
+		background: color-mix(in oklab, var(--color-ink) 8%, transparent);
+		color: var(--color-ink);
+		font-size: 0.75rem;
+		line-height: 1.3;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.pane {
+		padding-top: 1.25rem;
+	}
+
+	.replies {
+		max-width: 46rem;
+	}
+
+	.queue-heading {
 		display: flex;
+		align-items: center;
+		justify-content: space-between;
 		gap: 0.5rem;
 	}
 
-	.drafts {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: 0.75rem;
-		min-height: 0;
-		overflow-y: auto;
+	h3 {
+		font-size: 1.0625rem;
+		font-weight: 650;
+		letter-spacing: -0.012em;
 	}
 
-	.draft {
-		display: flex;
-		flex-direction: column;
-		gap: 0.375rem;
-		padding: 0.75rem;
+	.muted,
+	.notice {
+		color: var(--color-muted);
+		font-size: 0.875rem;
+	}
+
+	.notice {
+		width: fit-content;
+		margin-top: 1rem;
+		padding: 0.5rem 0.75rem;
 		border-radius: var(--round-md);
-		box-shadow: inset 0 0 0 1px var(--color-line);
+		background: color-mix(in oklab, var(--color-warning) 11%, var(--color-card));
+		color: var(--color-ink);
 	}
 
-	.from {
-		overflow: hidden;
-		font-weight: 500;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.drafts,
+	.empty,
+	.settings {
+		border-radius: var(--radius);
+		background: var(--surface);
+		box-shadow: var(--paper);
+	}
+
+	.drafts,
+	.empty {
+		margin-top: 0.625rem;
+	}
+
+	.empty,
+	.draft {
+		padding: 1rem;
+	}
+
+	.empty {
+		color: var(--color-muted);
+	}
+
+	.empty .btn {
+		margin-top: 0.5rem;
+		color: var(--color-ink);
+	}
+
+	.draft + .draft {
+		border-top: 1px solid var(--color-line);
+	}
+
+	.draft h4 {
+		font-weight: 600;
 	}
 
 	.asked {
-		display: -webkit-box;
-		overflow: hidden;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-		line-clamp: 3;
-		white-space: pre-line;
+		margin-top: 0.25rem;
+		color: var(--color-muted);
+		white-space: pre-wrap;
 	}
 
 	.reply {
+		display: block;
 		width: 100%;
-		padding: 0.5rem 0.625rem;
-		border-radius: var(--round-md);
-		background: color-mix(in oklab, var(--color-ink) 5%, transparent);
-		color: inherit;
-		font: inherit;
+		height: auto;
+		min-height: 4.75rem;
+		margin-top: 0.75rem;
+		padding: 0.625rem 0.75rem;
 		resize: vertical;
 	}
 
-	.acts {
+	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
-		gap: 0.5rem;
+		gap: 0.375rem;
+		margin-top: 0.625rem;
 	}
 
-	.try {
+	:where(.btn, .field, .reload) {
+		min-height: 40px;
+	}
+
+	:where(.btn, .reload):disabled {
+		cursor: default;
+		opacity: 0.55;
+	}
+
+	:where(button, select, textarea, input, summary, a):focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 2px;
+	}
+
+	.test {
+		margin-block: 0.375rem 1rem;
+	}
+
+	.test-button[aria-expanded='true'] :global(svg) {
+		rotate: 180deg;
+	}
+
+	summary {
 		display: flex;
-		flex: none;
+		align-items: center;
 		gap: 0.5rem;
+		min-height: 44px;
+		padding: 0.375rem 0.25rem;
+		border-radius: var(--round-md);
+		font-weight: 550;
+		cursor: pointer;
+		list-style: none;
 	}
 
-	/* Estrecha, lo que se ve va debajo de lo demás. */
-	@container (max-width: 52rem) {
-		.body {
-			flex-direction: column;
+	summary::-webkit-details-marker {
+		display: none;
+	}
+
+	summary :global(svg) {
+		margin-left: auto;
+		color: var(--color-muted);
+	}
+
+	details[open] > summary :global(svg) {
+		rotate: 180deg;
+	}
+
+	.form-row {
+		display: flex;
+		gap: 0.5rem;
+		margin: 0.25rem 0 0.5rem;
+	}
+
+	.form-row input {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.settings {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.group {
+		min-width: 0;
+		padding: clamp(0.875rem, 2.5cqw, 1.5rem);
+	}
+
+	.group + .group {
+		border-left: 1px solid var(--color-line);
+	}
+
+	.group h3 {
+		margin-bottom: 0.625rem;
+	}
+
+	.select-bot {
+		display: grid;
+		gap: 0.375rem;
+		margin-bottom: 0.5rem;
+		font-weight: 500;
+	}
+
+	.select-bot select {
+		width: 100%;
+		min-width: 0;
+	}
+
+	.option {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		min-height: 48px;
+		padding-block: 0.625rem;
+		cursor: pointer;
+	}
+
+	.option:has(input:disabled) {
+		cursor: default;
+	}
+
+	.option + .option,
+	.team {
+		border-top: 1px solid var(--color-line);
+	}
+
+	.option strong {
+		font-weight: 550;
+	}
+
+	.option small {
+		display: block;
+		color: var(--color-muted);
+		font-size: 0.8125rem;
+	}
+
+	.team {
+		margin-top: 0.75rem;
+	}
+
+	.team > p {
+		margin: 0.25rem 0 0.625rem;
+	}
+
+	.go-bots {
+		margin-block: 0.25rem;
+	}
+
+	.web-header {
+		display: flex;
+		align-items: start;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: 0.75rem;
+	}
+
+	.web-header:empty {
+		margin-bottom: 0;
+	}
+
+	.web-header h3,
+	.web-error h3 {
+		margin-bottom: 0.25rem;
+	}
+
+	.reload {
+		flex: none;
+		margin-left: auto;
+	}
+
+	.viewer {
+		--under: 0px;
+		aspect-ratio: 16 / 10;
+		max-height: max(12rem, calc(100dvh - 13rem));
+	}
+
+	.viewer :global(.browser.compact) {
+		padding: 0;
+	}
+
+	.web-error {
+		max-width: 36rem;
+		padding: 1rem;
+		border: 1px solid var(--color-line-strong);
+		border-radius: var(--radius);
+	}
+
+	@container (max-width: 46rem) {
+		.settings {
+			grid-template-columns: minmax(0, 1fr);
 		}
 
-		.side {
-			width: auto;
-			max-height: 50%;
-			padding-right: 1rem;
+		.group + .group {
+			border-left: 0;
+			border-top: 1px solid var(--color-line);
+		}
+	}
+
+	@container (max-width: 24rem) {
+		.tabs button {
+			flex: 1;
+		}
+
+		.tabs button :global(svg) {
+			display: none;
+		}
+	}
+
+	@media (width < 64rem) {
+		.whatsapp {
+			padding-top: 0.5rem;
+		}
+
+		.heading {
+			margin-bottom: 0.5rem;
+		}
+
+		.identity {
+			display: none;
+		}
+	}
+
+	@media (width < 44rem), (pointer: coarse) {
+		:where(.btn, .field, .reload) {
+			min-height: 44px;
+		}
+
+		:where(.reply, .select-bot select, .form-row input) {
+			font-size: 16px;
 		}
 	}
 </style>
