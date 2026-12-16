@@ -43,8 +43,14 @@ function told(one: Message): string {
 	const unseen = one.kind === 'audio' ? '[Mandó un audio, que desde aquí no se puede escuchar]' : one.kind === 'photo' ? '[Mandó una foto o un video, que desde aquí no se puede ver]' : one.kind === 'other' ? '[Mandó algo que no es texto, y desde aquí no se puede ver]' : '';
 	return [unseen, one.text].filter(Boolean).join(' ');
 }
-/** Lo que se sabe de cada chat: cómo estaba cuando se miró, y el último mensaje suyo que ya se atendió. */
-type Seen = Record<string, { unread: number; time: string; last?: string }>;
+/**
+ * Lo que se sabe de cada chat: cómo estaba cuando se miró, y el último mensaje suyo que ya se atendió. Y lo que se le
+ * debe (`owed`): cuántos mensajes tenía sin leer cuando se fue a abrir y no se pudo leer, y cuántas veces se intentó
+ * (`tries`). Ir a abrirlo ya lo deja como leído en WhatsApp, y sin esto lo que el cliente escribió se perdía.
+ */
+type Seen = Record<string, { unread: number; time: string; last?: string; owed?: number; tries?: number }>;
+/** Cuántas veces se vuelve a intentar leer un chat que no se pudo abrir, antes de dejarlo. */
+const stubborn = 5;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const words = (wrong: unknown) => (wrong instanceof Error ? wrong.message : 'WhatsApp no contestó.');
@@ -195,7 +201,9 @@ class Relay {
 			return this.attends(chat.name) && chat.unread > 0 && !chat.muted && (!was || was.unread !== chat.unread || was.time !== chat.time);
 		});
 		// El que quedó abierto no avisa con «sin leer»: se mira también, que abierto ya está.
-		const queue = [...fresh.map((chat) => chat.name), ...(this.#open && this.attends(this.#open) && !fresh.some((chat) => chat.name === this.#open) ? [this.#open] : [])];
+		// Ni el que se fue a abrir y no se pudo leer: ya no sale como «sin leer», y se le debe; al final, para que no pare a los demás.
+		const owed = chats.filter((chat) => this.#seen![chat.name]?.owed && this.attends(chat.name) && !chat.muted && chat.name !== this.#open && !fresh.some((one) => one.name === chat.name)).map((chat) => chat.name);
+		const queue = [...fresh.map((chat) => chat.name), ...(this.#open && this.attends(this.#open) && !fresh.some((chat) => chat.name === this.#open) ? [this.#open] : []), ...owed];
 		for (const name of queue) {
 			if (!mine() || !this.settings.on) return;
 			const listed = chats.find((chat) => chat.name === name);
@@ -210,17 +218,30 @@ class Relay {
 
 	/** Atiende un chat: lo que el cliente escribió desde la última vez, dicho al bot, y lo que el bot contesta. */
 	async #serve(kit: PluginKit, name: string, listed?: Listed) {
-		const { chat } = (await this.#tell(kit, { does: 'wa.read', chat: name, most: 15 })) as { chat: { name: string; group: boolean; messages: Message[]; photo?: string } };
-		this.#open = name;
 		const was = this.#seen![name] ?? { unread: 0, time: '' };
+		// Cuántos tenía sin leer: lo que dice la lista, o lo que se le debe de una vez que no se pudo leer.
+		const unread = listed?.unread || was.owed || 0;
+		type Read = { chat: { name: string; group: boolean; messages: Message[]; photo?: string } };
+		let read: Read;
+		try {
+			read = (await this.#tell(kit, { does: 'wa.read', chat: name, most: 15 })) as Read;
+		} catch (wrong) {
+			// Ir a abrirlo pudo dejarlo como leído: se le debe, para la vuelta siguiente; y se deja, si no hay manera.
+			const tries = (was.tries ?? 0) + 1;
+			this.#seen![name] = tries < stubborn && unread ? { ...was, owed: unread, tries } : { unread: 0, time: listed?.time ?? was.time, last: was.last };
+			await this.#keep(kit);
+			throw wrong;
+		}
+		const { chat } = read;
+		this.#open = name;
 		const last = chat.messages.findIndex((one) => one.id === was.last);
 		// Desde el último que se atendió; o, si no se sabe cuál fue, los que la lista decía sin leer.
-		const since = last >= 0 ? chat.messages.slice(last + 1) : chat.messages.slice(-(listed?.unread || 0) || chat.messages.length);
+		const since = last >= 0 ? chat.messages.slice(last + 1) : chat.messages.slice(-unread || chat.messages.length);
 		// Lo que su persona contestó ella misma después cierra lo anterior: solo cuenta lo que vino tras lo último suyo.
 		const after = since.slice(since.findLastIndex((one) => one.out) + 1);
 		const asked = after.filter((one) => !one.out).map(told).filter(Boolean);
 		this.#seen![name] = { unread: 0, time: listed?.time ?? was.time, last: chat.messages.at(-1)?.id ?? was.last };
-		if (chat.group || (last < 0 && !listed?.unread) || !asked.length) return;
+		if (chat.group || (last < 0 && !unread) || !asked.length) return;
 		await this.#answer(kit, name, asked.join('\n'), chat.photo);
 	}
 
